@@ -1,4 +1,5 @@
 
+import csv
 import shutil
 import subprocess
 import sys
@@ -48,7 +49,6 @@ class RepeatLoadTest(unittest.TestCase):
                         check=True,
                     )
 
-                    # Record row counts after first load
                     con = duckdb.connect(str(folder / database))
 
                     first_raw_count = con.execute(
@@ -61,7 +61,7 @@ class RepeatLoadTest(unittest.TestCase):
 
                     con.close()
 
-                    # SECOND LOAD: Load the same month again
+                    # SECOND LOAD
                     subprocess.run(
                         [sys.executable, str(folder / script)],
                         cwd=folder,
@@ -70,7 +70,6 @@ class RepeatLoadTest(unittest.TestCase):
                         check=True,
                     )
 
-                    # Record row counts after second load
                     con = duckdb.connect(str(folder / database))
 
                     second_raw_count = con.execute(
@@ -96,27 +95,116 @@ class RepeatLoadTest(unittest.TestCase):
 
                     con.close()
 
-                    # Print both row counts
                     print(f"\nLoader: {script}")
                     print(
-                        f"Raw rows: first load = {first_raw_count}, "
-                        f"second load = {second_raw_count}"
+                        f"Raw rows: first = {first_raw_count}, "
+                        f"second = {second_raw_count}"
                     )
                     print(
-                        f"Clean rows: first load = {first_clean_count}, "
-                        f"second load = {second_clean_count}"
+                        f"Clean rows: first = {first_clean_count}, "
+                        f"second = {second_clean_count}"
                     )
 
-                    # Verify that loading twice does not change row counts
                     self.assertEqual(first_raw_count, second_raw_count)
                     self.assertEqual(first_clean_count, second_clean_count)
-
-                    # Verify expected final counts
                     self.assertEqual(run_log_count, 1)
                     self.assertEqual(second_raw_count, 2)
                     self.assertEqual(second_clean_count, 2)
                     self.assertEqual(duplicate_count, 0)
 
+    def test_november_monthly_loader_prevents_repeat_loading(self):
+
+        with tempfile.TemporaryDirectory() as temp:
+
+            folder = Path(temp)
+
+            shutil.copy2(
+                PROJECT / "Monthly_loader.py",
+                folder / "Monthly_loader.py"
+            )
+
+            # Generate 2,101 synthetic November complaint rows
+            csv_file = folder / "KJSL_complaints_2025_11.csv"
+
+            with open(csv_file, "w", newline="") as file:
+                writer = csv.writer(file)
+
+                writer.writerow([
+                    "COMP_NO", "REG_DT", "CLOSE_DT",
+                    "COMP_TYPE", "ZONE", "STATUS"
+                ])
+
+                for i in range(2101):
+                    writer.writerow([
+                        f"TEST{i + 1:04d}",
+                        "2025-11-01",
+                        "2025-11-05",
+                        "POWER",
+                        "ZONE1",
+                        "CLOSED"
+                    ])
+
+            command = (
+                "from Monthly_loader import load_monthly_complaints; "
+                "print(load_monthly_complaints("
+                "csv_path='KJSL_complaints_2025_11.csv', "
+                "db_path='november_test.duckdb'))"
+            )
+
+            # FIRST LOAD
+            first_run = subprocess.run(
+                [sys.executable, "-c", command],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            # SECOND LOAD
+            second_run = subprocess.run(
+                [sys.executable, "-c", command],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            con = duckdb.connect(
+                str(folder / "november_test.duckdb")
+            )
+
+            final_count = con.execute(
+                "SELECT COUNT(*) FROM complaints"
+            ).fetchone()[0]
+
+            run_log_count = con.execute(
+                "SELECT COUNT(*) FROM run_log"
+            ).fetchone()[0]
+
+            con.close()
+
+            print("\nLoader: Monthly_loader.py")
+            print("First load:", first_run.stdout.strip())
+            print("Second load:", second_run.stdout.strip())
+            print("Final complaint rows:", final_count)
+
+            # Verify repeat load was skipped
+            self.assertIn("'rows_loaded': 2101", first_run.stdout)
+            self.assertIn(
+                "'status': 'SUCCESS'",
+                first_run.stdout
+            )
+
+            self.assertIn("'rows_loaded': 0", second_run.stdout)
+            self.assertIn(
+                "'status': 'SKIPPED_ALREADY_LOADED'",
+                second_run.stdout
+            )
+
+            self.assertEqual(final_count, 2101)
+            self.assertEqual(run_log_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()
+
