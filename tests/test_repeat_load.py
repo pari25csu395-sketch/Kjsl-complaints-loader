@@ -1,3 +1,4 @@
+
 import shutil
 import subprocess
 import sys
@@ -19,14 +20,18 @@ TEST002,2026-01-02,2026-01-04,POWER,ZONE2,CLOSED,APP,Consumer B,9999999992,Delhi
 class RepeatLoadTest(unittest.TestCase):
 
     def test_both_loaders_prevent_repeat_loading(self):
+
         loaders = [
             ("Kjsl_project.py", "kjsl.duckdb"),
             ("Kjsl_project_reverse.py", "kjsl_reverse.duckdb"),
         ]
 
         for script, database in loaders:
+
             with self.subTest(loader=script):
+
                 with tempfile.TemporaryDirectory() as temp:
+
                     folder = Path(temp)
 
                     shutil.copy2(PROJECT / script, folder / script)
@@ -34,29 +39,50 @@ class RepeatLoadTest(unittest.TestCase):
                     csv_file = folder / "KJSL_complaints_2026_01.csv"
                     csv_file.write_text(SAMPLE_CSV)
 
-                    # Run the same loader twice
-                    for _ in range(2):
-                        subprocess.run(
-                            [sys.executable, str(folder / script)],
-                            cwd=folder,
-                            capture_output=True,
-                            text=True,
-                            check=True,
-                        )
+                    # FIRST LOAD
+                    subprocess.run(
+                        [sys.executable, str(folder / script)],
+                        cwd=folder,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
 
-                    # Check the database after both runs
+                    # Record row counts after first load
                     con = duckdb.connect(str(folder / database))
 
-                    run_log_count = con.execute(
-                        "SELECT count(*) FROM run_log"
-                    ).fetchone()[0]
-
-                    raw_count = con.execute(
+                    first_raw_count = con.execute(
                         "SELECT count(*) FROM raw_complaints"
                     ).fetchone()[0]
 
-                    clean_count = con.execute(
+                    first_clean_count = con.execute(
                         "SELECT count(*) FROM complaints"
+                    ).fetchone()[0]
+
+                    con.close()
+
+                    # SECOND LOAD: Load the same month again
+                    subprocess.run(
+                        [sys.executable, str(folder / script)],
+                        cwd=folder,
+                        capture_output=True,
+                        text=True,
+                        check=True,
+                    )
+
+                    # Record row counts after second load
+                    con = duckdb.connect(str(folder / database))
+
+                    second_raw_count = con.execute(
+                        "SELECT count(*) FROM raw_complaints"
+                    ).fetchone()[0]
+
+                    second_clean_count = con.execute(
+                        "SELECT count(*) FROM complaints"
+                    ).fetchone()[0]
+
+                    run_log_count = con.execute(
+                        "SELECT count(*) FROM run_log"
                     ).fetchone()[0]
 
                     duplicate_count = con.execute("""
@@ -70,9 +96,25 @@ class RepeatLoadTest(unittest.TestCase):
 
                     con.close()
 
+                    # Print both row counts
+                    print(f"\nLoader: {script}")
+                    print(
+                        f"Raw rows: first load = {first_raw_count}, "
+                        f"second load = {second_raw_count}"
+                    )
+                    print(
+                        f"Clean rows: first load = {first_clean_count}, "
+                        f"second load = {second_clean_count}"
+                    )
+
+                    # Verify that loading twice does not change row counts
+                    self.assertEqual(first_raw_count, second_raw_count)
+                    self.assertEqual(first_clean_count, second_clean_count)
+
+                    # Verify expected final counts
                     self.assertEqual(run_log_count, 1)
-                    self.assertEqual(raw_count, 2)
-                    self.assertEqual(clean_count, 2)
+                    self.assertEqual(second_raw_count, 2)
+                    self.assertEqual(second_clean_count, 2)
                     self.assertEqual(duplicate_count, 0)
 
 
