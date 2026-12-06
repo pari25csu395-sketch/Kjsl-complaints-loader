@@ -1,5 +1,6 @@
 
 
+
 import os
 import re
 from datetime import datetime, timezone
@@ -19,9 +20,10 @@ def load_monthly_complaints(
     started_at = datetime.now(timezone.utc).isoformat()
 
     match = re.search(
-        r"(\d{4})[_-](\d{2})",
+        r"(\d{4})[-_](\d{2})",
         os.path.basename(csv_path)
     )
+
     month_key = (
         f"{match.group(1)}-{match.group(2)}"
         if match else "unknown"
@@ -33,24 +35,35 @@ def load_monthly_complaints(
     df = pd.read_csv(csv_path)
     rows_read = len(df)
 
-    id_candidates = [
-        c for c in df.columns
-        if "id" in c.lower() or "complaint" in c.lower()
-    ]
+    # Validate complaint number
+    if "COMP_NO" not in df.columns:
+        raise ValueError("Required column COMP_NO is missing from CSV")
 
-    if id_candidates:
-        key_col = id_candidates[0]
-        invalid_mask = (
-            df.isna().all(axis=1)
-            | df[key_col].isna()
-            | (df[key_col].astype(str).str.strip() == "")
-        )
-    else:
-        invalid_mask = df.isna().all(axis=1)
+    empty_mask = df.isna().all(axis=1)
 
-    set_aside_df = df[invalid_mask].copy()
+    missing_comp_no_mask = (
+        df["COMP_NO"].isna()
+        | (df["COMP_NO"].astype(str).str.strip() == "")
+    )
+
+    invalid_mask = empty_mask | missing_comp_no_mask
+
+    # Assign rejection reason codes
+    reason_codes = pd.Series("", index=df.index, dtype="object")
+
+    reason_codes.loc[empty_mask] = "EMPTY_ROW"
+
+    reason_codes.loc[
+        ~empty_mask & missing_comp_no_mask
+    ] = "MISSING_COMP_NO"
+
+    # Preserve original rejected rows
+    rejects_df = df[invalid_mask].copy()
+    rejects_df["reason_code"] = reason_codes.loc[invalid_mask]
+
     valid_df = df[~invalid_mask].copy()
-    rows_set_aside = len(set_aside_df)
+
+    rows_set_aside = len(rejects_df)
 
     con = duckdb.connect(db_path)
 
@@ -68,7 +81,7 @@ def load_monthly_complaints(
             )
         """)
 
-        # Check whether this month was already loaded successfully
+        # Check whether this month was already loaded
         already_loaded = con.execute(
             f"""
             SELECT COUNT(*)
@@ -77,7 +90,7 @@ def load_monthly_complaints(
             AND status = 'SUCCESS'
             """,
             [month_key],
-        ).fetchall()[0] [0]
+        ).fetchall()[0][0]
 
         if already_loaded:
             result = {
@@ -108,6 +121,7 @@ def load_monthly_complaints(
 
             return result
 
+        # Load valid rows
         if not valid_df.empty:
             con.register("valid_df_view", valid_df)
 
@@ -122,26 +136,27 @@ def load_monthly_complaints(
             """)
 
             rows_loaded = len(valid_df)
+
         else:
             rows_loaded = 0
 
-        if not set_aside_df.empty:
-            con.register("set_aside_view", set_aside_df)
+        # Save rejected rows with reason codes
+        if not rejects_df.empty:
+            con.register("rejects_view", rejects_df)
 
-            set_aside_table = f"{target_table}_set_aside"
-
-            con.execute(f"""
-                CREATE TABLE IF NOT EXISTS {set_aside_table}
-                AS SELECT * FROM set_aside_view WHERE 1=0
+            con.execute("""
+                CREATE TABLE IF NOT EXISTS rejects AS
+                SELECT * FROM rejects_view WHERE 1=0
             """)
 
-            con.execute(f"""
-                INSERT INTO {set_aside_table}
-                SELECT * FROM set_aside_view
+            con.execute("""
+                INSERT INTO rejects
+                SELECT * FROM rejects_view
             """)
 
         status = "SUCCESS"
 
+        # Record loader execution
         con.execute(
             f"""
             INSERT INTO {run_log_table}
