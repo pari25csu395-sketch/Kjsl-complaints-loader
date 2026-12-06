@@ -60,10 +60,14 @@ def load_monthly_complaints(
     # Preserve original rejected rows
     rejects_df = df[invalid_mask].copy()
     rejects_df["reason_code"] = reason_codes.loc[invalid_mask]
+    rejects_df["source_file"] = os.path.basename(csv_path)
 
     valid_df = df[~invalid_mask].copy()
-
     rows_set_aside = len(rejects_df)
+
+    # Verify every input row is accounted for
+    if rows_read != len(valid_df) + rows_set_aside:
+        raise ValueError("Row count reconciliation failed")
 
     con = duckdb.connect(db_path)
 
@@ -147,6 +151,12 @@ def load_monthly_complaints(
             con.execute("""
                 CREATE TABLE IF NOT EXISTS rejects AS
                 SELECT * FROM rejects_view WHERE 1=0
+            """)
+
+            # Add source_file to older rejects tables
+            con.execute("""
+                ALTER TABLE rejects
+                ADD COLUMN IF NOT EXISTS source_file VARCHAR
             """)
 
             con.execute("""

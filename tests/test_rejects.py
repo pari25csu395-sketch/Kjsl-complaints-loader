@@ -1,9 +1,7 @@
-
 import csv
 import os
 import tempfile
 import unittest
-
 import duckdb
 
 from Monthly_loader import load_monthly_complaints
@@ -12,9 +10,7 @@ from Monthly_loader import load_monthly_complaints
 class RejectsTableTest(unittest.TestCase):
 
     def test_invalid_rows_are_saved_with_reason_codes(self):
-
         with tempfile.TemporaryDirectory() as folder:
-
             csv_path = os.path.join(folder, "test_2025_12.csv")
             db_path = os.path.join(folder, "test.duckdb")
 
@@ -51,26 +47,35 @@ class RejectsTableTest(unittest.TestCase):
             self.assertEqual(result["rows_set_aside"], 2)
             self.assertEqual(result["status"], "SUCCESS")
 
+            # Every input row must be accounted for
+            self.assertEqual(
+                result["rows_read"],
+                result["rows_loaded"] + result["rows_set_aside"]
+            )
+
             con = duckdb.connect(db_path)
 
             try:
                 rejects = con.execute("""
-                    SELECT COMP_NO, reason_code
+                    SELECT COMP_NO, reason_code, source_file
                     FROM rejects
                     ORDER BY reason_code
                 """).fetchall()
 
-                self.assertEqual(
-                    len(rejects), 2
-                )
+                self.assertEqual(len(rejects), 2)
 
-                reason_codes = {
-                    row[1] for row in rejects
-                }
+                reason_codes = {row[1] for row in rejects}
 
                 self.assertEqual(
                     reason_codes,
                     {"EMPTY_ROW", "MISSING_COMP_NO"}
+                )
+
+                source_files = {row[2] for row in rejects}
+
+                self.assertEqual(
+                    source_files,
+                    {"test_2025_12.csv"}
                 )
 
                 complaint_count = con.execute(
