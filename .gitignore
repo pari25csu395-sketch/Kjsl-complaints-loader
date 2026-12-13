@@ -1,3 +1,13 @@
 *.csv
 *.zip
 *.Duckdb
+
+# Database files
+*.duckdb
+!dashboard_data.duckdb
+
+# Python and system files
+__pycache__/
+.DS_Store
+.venv/
+venv/
