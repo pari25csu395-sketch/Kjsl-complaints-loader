@@ -58,11 +58,15 @@ def load_monthly_complaints(
     ] = "MISSING_COMP_NO"
 
     # Preserve original rejected rows
-    rejects_df = df[invalid_mask].copy()
+    rejects_df = df[invalid_mask].drop(
+    columns=["CONSUMER", "MOBILE"], errors="ignore"
+).copy()
     rejects_df["reason_code"] = reason_codes.loc[invalid_mask]
     rejects_df["source_file"] = os.path.basename(csv_path)
 
-    valid_df = df[~invalid_mask].copy()
+    valid_df = df[~invalid_mask].drop(
+    columns=["CONSUMER", "MOBILE"], errors="ignore"
+).copy()
     rows_set_aside = len(rejects_df)
 
     # Verify every input row is accounted for

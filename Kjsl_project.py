@@ -4,10 +4,10 @@ import duckdb
 # 1) Find Script Folder
 folder = os.path.dirname(os.path.abspath(__file__))
 
-# 2) Database file connect 
+# 2) Database file connect
 con = duckdb.connect(os.path.join(folder, "kjsl.duckdb"))
 
-# 3) Run log table 
+# 3) Run log table
 con.execute("""
 CREATE TABLE IF NOT EXISTS run_log (
     file_name   VARCHAR PRIMARY KEY,
@@ -16,12 +16,12 @@ CREATE TABLE IF NOT EXISTS run_log (
 )
 """)
 
-# 4) Raw table 
+# 4) Raw table
 con.execute("""
 CREATE TABLE IF NOT EXISTS raw_complaints (
     COMP_NO VARCHAR, REG_DT VARCHAR, CLOSE_DT VARCHAR, COMP_TYPE VARCHAR,
-    ZONE VARCHAR, STATUS VARCHAR, SOURCE VARCHAR, CONSUMER VARCHAR,
-    MOBILE VARCHAR, LOCALITY VARCHAR, RESOLVED_DT VARCHAR, source_file VARCHAR
+    ZONE VARCHAR, STATUS VARCHAR, SOURCE VARCHAR,
+    LOCALITY VARCHAR, RESOLVED_DT VARCHAR, source_file VARCHAR
 )
 """)
 
@@ -36,7 +36,7 @@ print("Files mili:", len(files))
 # 6) Put All files in table
 con.execute("""
 INSERT INTO raw_complaints
-SELECT * EXCLUDE (filename), parse_filename(filename)
+SELECT * EXCLUDE (filename, CONSUMER, MOBILE), parse_filename(filename)
 FROM read_csv(?, header=true, all_varchar=true, filename=true)
 WHERE parse_filename(filename) NOT IN (SELECT file_name FROM run_log)
 """, [files])
@@ -59,7 +59,7 @@ CREATE OR REPLACE TABLE complaints AS
 SELECT * EXCLUDE (rn) FROM (
     SELECT *, row_number() OVER (
         PARTITION BY COMP_NO
-        ORDER BY SOURCE, COMP_TYPE, CONSUMER, source_file
+        ORDER BY SOURCE, COMP_TYPE, source_file
     ) AS rn
     FROM raw_complaints
     WHERE upper(trim(COMP_TYPE)) <> 'TEST'
